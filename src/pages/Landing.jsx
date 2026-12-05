@@ -6,14 +6,14 @@ import { ArrowRight, Check, Zap, Crop, Type, Sliders, Shield, Download, Star } f
 const FEATURES = [
   { icon:<Zap className="w-5 h-5"/>,     title:"True AI Upscaling",       desc:"Real-ESRGAN via Replicate — genuine pixel reconstruction from a trained model. Not bicubic. Not canvas resize. Actual AI." },
   { icon:<Crop className="w-5 h-5"/>,    title:"Crop Tool",                desc:"Interactive crop with aspect ratio lock (1:1, 4:3, 3:2, A4 etc.), rule-of-thirds overlay, and per-image crop memory for batches." },
-  { icon:<Sliders className="w-5 h-5"/>, title:"Full Enhancement Suite",   desc:"Unsharp mask sharpen, brightness, contrast, saturation, auto-enhance. Local background removal — runs in your browser, no API key." },
+  { icon:<Sliders className="w-5 h-5"/>, title:"Full Enhancement Suite",   desc:"Unsharp mask sharpen, brightness, contrast, saturation, auto-enhance. AI background removal requires a verified account." },
   { icon:<Type className="w-5 h-5"/>,    title:"Watermark",                desc:"Text watermark with 9 position options, opacity and size control. Free accounts get automatic watermark. Paid removes it." },
   { icon:<Shield className="w-5 h-5"/>,  title:"DPI Injection",            desc:"Writes DPI correctly into PNG pHYs chunk and JPEG APP0. Gelato, Printify and other print platforms read the metadata and don't reject your files." },
   { icon:<Download className="w-5 h-5"/>,title:"Batch + ZIP",              desc:"Process up to 50 images at once on Pro tier. Preview before/after inline. Download individually or as a single ZIP." },
 ];
 
 const TIERS = [
-  { name:"Free",     price:"0",  period:"",    desc:"Try it out, no card needed.",           perks:["5 images/month","1 at a time","Watermark on output","All editing tools"], cta:"Start Free", featured:false },
+  { name:"Free",     price:"0",  period:"",    desc:"Try it out, no card needed.",           perks:["5 images/month","Batch up to 3","Watermark on output","All editing tools"], cta:"Start Free", featured:false },
   { name:"Standard", price:"10", period:"/mo", desc:"Regular creators, photographers.",       perks:["100 images/month","Batch of 10","No watermark","AI upscaling","All tools"], cta:"Go Standard", featured:false },
   { name:"Pro",      price:"15", period:"/mo", desc:"High volume, no compromises.", perks:["3,000 images/month","Batch of 50","No watermark","AI upscaling","Priority processing"], cta:"Go Pro", featured:true },
 ];

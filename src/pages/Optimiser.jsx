@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import api from "../lib/api";
 import {
@@ -306,30 +307,22 @@ export default function Optimiser() {
           }
         }
 
-        const result = await processImage(
-          source,
-          mergedSettings,
-          msg => setProgress(p => ({ ...p, msg }))
-        );
-        result.originalURL = trueOriginalURL;
-
-        if (limits.watermark_forced && !mergedSettings.watermarkText) {
-          const watermarkedResult = await processImage(
-            source,
-            {
+        const outputSettings = limits.watermark_forced && !mergedSettings.watermarkText
+          ? {
               ...mergedSettings,
               watermarkText: "ravensharp.app",
               watermarkPosition: "bottom-right",
               watermarkOpacity: 0.5,
               watermarkSize: 18,
-            },
-            () => {}
-          );
-          watermarkedResult.originalURL = trueOriginalURL;
-          out.push({ ...watermarkedResult, originalName: img.name, id: img.id });
-        } else {
-          out.push({ ...result, originalName: img.name, id: img.id });
-        }
+            }
+          : mergedSettings;
+        const result = await processImage(
+          source,
+          outputSettings,
+          msg => setProgress(p => ({ ...p, msg }))
+        );
+        result.originalURL = trueOriginalURL;
+        out.push({ ...result, originalName: img.name, id: img.id });
 
         if (user) {
           api.post("/jobs", {
@@ -557,12 +550,14 @@ export default function Optimiser() {
                 <div>
                   <div className="text-sm font-semibold">Remove Background</div>
                   <div className="text-xs text-[var(--muted)]">
-                    Runs locally in your browser after a one-time model download
+                    Uses server-side AI and requires a verified account.
                   </div>
                 </div>
               </div>
 
-              {images.length === 0 ? (
+              {!user ? (
+                <Link to="/login" className="text-sm underline">Sign in to remove backgrounds</Link>
+              ) : images.length === 0 ? (
                 <p className="text-xs text-[var(--subtle)]">Drop images first to select which ones to remove background from</p>
               ) : (
                 <>
