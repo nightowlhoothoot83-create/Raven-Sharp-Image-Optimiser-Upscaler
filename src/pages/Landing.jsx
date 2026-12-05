@@ -4,7 +4,7 @@ import ADGFooter from "../components/ADGFooter";
 import { ArrowRight, Check, Zap, Crop, Type, Sliders, Shield, Download, Star } from "lucide-react";
 
 const FEATURES = [
-  { icon:<Zap className="w-5 h-5"/>,     title:"True AI Upscaling",       desc:"Real-ESRGAN via Replicate — genuine pixel reconstruction from a trained model. Not bicubic. Not canvas resize. Actual AI." },
+  { icon:<Zap className="w-5 h-5"/>,     title:"True AI Upscaling",       desc:"Upscale images with a trained model via Runware. Requires a verified account." },
   { icon:<Crop className="w-5 h-5"/>,    title:"Crop Tool",                desc:"Interactive crop with aspect ratio lock (1:1, 4:3, 3:2, A4 etc.), rule-of-thirds overlay, and per-image crop memory for batches." },
   { icon:<Sliders className="w-5 h-5"/>, title:"Full Enhancement Suite",   desc:"Unsharp mask sharpen, brightness, contrast, saturation, auto-enhance. AI background removal requires a verified account." },
   { icon:<Type className="w-5 h-5"/>,    title:"Watermark",                desc:"Text watermark with 9 position options, opacity and size control. Free accounts get automatic watermark. Paid removes it." },
@@ -79,36 +79,6 @@ export default function Landing() {
                 <p className="text-sm text-[var(--muted)] leading-relaxed">{f.desc}</p>
               </div>
             ))}
-          </div>
-        </div>
-      </section>
-
-      {/* vs Topaz comparison */}
-      <section className="py-16">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6">
-          <div className="glass rounded-2xl p-8 sm:p-10 text-center border border-[var(--raven)]/20">
-            <span className="text-xs font-mono uppercase tracking-widest text-[var(--gold)]">vs the Competition</span>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight mt-2 mb-6">
-              Why Raven Sharp beats Topaz Gigapixel for POD creators
-            </h2>
-            <div className="grid sm:grid-cols-2 gap-6 text-left">
-              <div className="space-y-3">
-                <h3 className="text-sm font-bold text-[var(--raven-glow)]">Topaz Gigapixel AI</h3>
-                {["$12–17/month desktop app","Windows/Mac only — no browser","No DPI injection","No POD platform presets","No crop or watermark","No batch ZIP export"].map(i => (
-                  <div key={i} className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                    <span className="text-red-400">✗</span> {i}
-                  </div>
-                ))}
-              </div>
-              <div className="space-y-3">
-                <h3 className="text-sm font-bold text-[var(--raven-glow)]">Raven Sharp</h3>
-                {["$10–15/month, works in browser","Same Real-ESRGAN AI engine","DPI injection (PNG + JPEG)","Gelato, Printify, Etsy, Redbubble presets","Crop + watermark built in","Batch + ZIP download"].map(i => (
-                  <div key={i} className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> {i}
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       </section>
