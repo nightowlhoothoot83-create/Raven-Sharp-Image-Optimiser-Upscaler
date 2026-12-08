@@ -229,7 +229,7 @@ export default function Optimiser() {
     }
   };
 
-  const runAiUpscale = async (file) => {
+  const runAiUpscale = async (file, scale) => {
     if (!user) throw new Error("Sign in to use AI upscaling");
     setAiUpscaling(true);
     try {
@@ -239,9 +239,18 @@ export default function Optimiser() {
       const { data } = await api.post("/upscale", {
         image_base64: b64,
         mime,
-        scale: 4,
+        scale,
       });
-      const img = await loadImage(`data:${data.mime};base64,${data.base64}`);
+      if (data?.mime !== "image/png" || !data?.base64) {
+        throw new Error("AI upscaling returned no valid PNG");
+      }
+      const [original, img] = await Promise.all([
+        loadImage(dataURL),
+        loadImage(`data:${data.mime};base64,${data.base64}`),
+      ]);
+      if (img.naturalWidth !== original.naturalWidth * scale || img.naturalHeight !== original.naturalHeight * scale) {
+        throw new Error(`AI upscaling did not produce the requested ${scale}× pixel dimensions`);
+      }
       return {
         dataURL: `data:${data.mime};base64,${data.base64}`,
         width: img.naturalWidth,
@@ -256,6 +265,7 @@ export default function Optimiser() {
 
   // ── Process ───────────────────────────────────────────────────────────────
   const run = async () => {
+    if (settings.upscale && !user) { toast.error("Sign in to use AI upscaling"); return; }
     if (images.length === 0) { toast.error("Drop some images first"); return; }
 
     if (tier !== "owner") {
@@ -282,29 +292,16 @@ export default function Optimiser() {
         if (img.crop) mergedSettings.crop = img.crop;
         mergedSettings.removeBg = !!img.removeBg;
 
-        if (settings.upscale && REPLICATE_UPSCALE_ENABLED) {
+        if (settings.upscale) {
           setProgress({ current: i + 1, total: images.length, msg: `AI upscaling ${img.name}…` });
-          try {
-            source = await runAiUpscale(img.file);
-          } catch (err) {
-            if (!user) {
-              toast.error(
-                "Real AI upscaling needs a free account — sign up to unlock it.",
-                {
-                  action: {
-                    label: "Sign up free",
-                    onClick: () => { window.location.href = "/register"; },
-                  },
-                  duration: 8000,
-                }
-              );
-            } else {
-              const msg = err.userMessage || err.message;
-              const idSuffix = err.errorId ? ` (error ${err.errorId})` : "";
-              console.error(`AI upscale failed for ${img.name}:`, err);
-              toast.error(`AI upscale failed for ${img.name}: ${msg}${idSuffix} — using standard resize`);
-            }
+          const scale = settings.upscaleFactor;
+          source = await runAiUpscale(img.file, scale);
+          if (img.crop) {
+            const { x, y, width, height } = img.crop;
+            mergedSettings.crop = { x: x * scale, y: y * scale, width: width * scale, height: height * scale };
           }
+          // Finished exports may be downsized; don't interpolate past the model's result.
+          mergedSettings.upscale = false;
         }
 
         const outputSettings = limits.watermark_forced && !mergedSettings.watermarkText
@@ -349,10 +346,8 @@ export default function Optimiser() {
     setProcessing(false);
     setProgress({ current: 0, total: 0, msg: "" });
     const ok = out.filter(r => !r.error).length;
-    toast.success(`${ok} image${ok !== 1 ? "s" : ""} processed`);
+    if (ok) toast.success(`${ok} image${ok !== 1 ? "s" : ""} processed`);
   };
-
-  const REPLICATE_UPSCALE_ENABLED = settings.upscale && !!user;
 
   const downloadAll = async () => {
     const ok = results.filter(r => !r.error);
@@ -667,7 +662,6 @@ export default function Optimiser() {
                     <div className="flex flex-wrap gap-3">
                       {[
                         { key:"lockAspect", label:"Lock Aspect" },
-                        { key:"upscale",    label:"Allow Upscale" },
                         { key:"bleed",      label:"3mm Bleed" },
                       ].map(opt => (
                         <button key={opt.key} onClick={() => set(opt.key, !settings[opt.key])}
@@ -709,9 +703,17 @@ export default function Optimiser() {
                             <Zap className="w-4 h-4 text-[var(--raven-glow)]" />
                             AI Upscale (Real-ESRGAN)
                           </div>
-                          <p className="text-xs text-[var(--muted)] mt-0.5">True pixel reconstruction via real AI upscaling — sharper detail, no blur.</p>
+                          <p className="text-xs text-[var(--muted)] mt-0.5">Adds real pixels using a trained model. Use 2× for larger images.</p>
+                          {settings.upscale && (
+                            <select aria-label="AI upscale magnification" value={settings.upscaleFactor}
+                              onChange={e => set("upscaleFactor", Number(e.target.value))}
+                              className="mt-2 rounded bg-[var(--bg)] px-2 py-1 text-xs">
+                              <option value={2}>2×</option>
+                              <option value={4}>4×</option>
+                            </select>
+                          )}
                         </div>
-                        <button onClick={() => set("upscale", !settings.upscale)}
+                        <button aria-label="AI upscale" aria-pressed={settings.upscale} onClick={() => set("upscale", !settings.upscale)}
                           className={`relative w-11 h-6 rounded-full transition-colors ${settings.upscale ? "bg-[var(--raven)]" : "bg-white/20"}`}>
                           <div className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-transform ${settings.upscale ? "translate-x-6" : "translate-x-1"}`} />
                         </button>

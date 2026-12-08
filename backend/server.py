@@ -1,6 +1,6 @@
 """
 Raven Sharp Image Optimiser — FastAPI Backend
-True AI upscaling via Replicate Real-ESRGAN + subscription billing
+True AI upscaling via Runware Real-ESRGAN + subscription billing
 Part of Ascension Digital Group
 """
 from dotenv import load_dotenv
@@ -13,7 +13,7 @@ import os, uuid, json, logging, asyncio, hmac, hashlib
 import base64
 import bcrypt, jwt, httpx
 import io
-from PIL import Image
+from PIL import Image, ImageChops, UnidentifiedImageError
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any
 
@@ -63,7 +63,7 @@ for _w in _startup_warnings:
 
 RUNWARE_API_KEY = os.environ.get("RUNWARE_API_KEY", "")
 RUNWARE_UPSCALE_MODEL = os.environ.get("RUNWARE_UPSCALE_MODEL", "runware:504@1")  # Real-ESRGAN — matches the UI label, supports true 4x
-RUNWARE_BGREMOVE_MODEL = os.environ.get("RUNWARE_BGREMOVE_MODEL", "runware:110@1")  # verify against your dashboard
+RUNWARE_BGREMOVE_MODEL = os.environ.get("RUNWARE_BGREMOVE_MODEL", "runware:112@9")  # BiRefNet Matting
 STRIPE_KEY    = os.environ.get("STRIPE_API_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 if STRIPE_KEY and not STRIPE_WEBHOOK_SECRET:
@@ -180,43 +180,82 @@ def require_verified(user: dict):
     if user.get("email_verified") is False:
         raise HTTPException(403, "Please verify your email before processing images — check your inbox for the verification link.")
 
-def _downscale_if_needed(image_bytes: bytes, mime: str, max_pixels: int = 2_000_000) -> bytes:
-    """Replicate's Real-ESRGAN and background-remover models run out of GPU
-    memory above ~2,096,704 total pixels (confirmed via a real error message:
-    'total number of pixels ... greater than the max size that fits in GPU
-    memory on this hardware, 2096704'). Rather than let large photos fail
-    outright, downscale before upload — the AI upscale step re-enlarges the
-    image afterward anyway, so a pre-shrink doesn't cost real quality for
-    that path, and for background removal the mask is applied back onto the
-    original-resolution image, not the shrunk one.
-    Keeps a safety margin below the actual limit (2,000,000 vs 2,096,704)."""
+# Bound per-request image memory and reject oversized exact-scale requests
+# rather than returning an apparently successful but smaller image.
+MAX_AI_OUTPUT_PIXELS = 32_000_000
+MAX_MATTING_INPUT_PIXELS = 2_000_000
+
+def _read_ai_input(image_base64: str):
     try:
-        img = Image.open(io.BytesIO(image_bytes))
-        w, h = img.size
-        total = w * h
-        if total <= max_pixels:
-            return image_bytes
-        scale = (max_pixels / total) ** 0.5
-        new_w, new_h = max(1, int(w * scale)), max(1, int(h * scale))
-        img = img.convert("RGB") if img.mode not in ("RGB", "RGBA") else img
-        resized = img.resize((new_w, new_h), Image.LANCZOS)
-        buf = io.BytesIO()
-        fmt = "PNG" if "png" in mime.lower() else "JPEG"
-        resized.save(buf, format=fmt, quality=92 if fmt == "JPEG" else None)
-        log.info(f"Downscaled oversized image {w}x{h} ({total} px) -> {new_w}x{new_h} before sending to Replicate")
-        return buf.getvalue()
-    except Exception as e:
-        # If PIL can't process it for any reason, fall back to the original
-        # bytes and let Replicate's own error handling take over — better
-        # than crashing the whole request on a resize helper.
-        log.warning(f"Downscale-if-needed skipped due to error: {e}")
-        return image_bytes
+        raw = base64.b64decode(image_base64, validate=True)
+        img = Image.open(io.BytesIO(raw))
+        if img.width * img.height > MAX_AI_OUTPUT_PIXELS:
+            raise HTTPException(422, "Image is too large for AI processing")
+        img.load()
+        mime = Image.MIME.get(img.format)
+        if mime not in {"image/jpeg", "image/png", "image/webp"}:
+            raise HTTPException(422, "Upload a JPEG, PNG, or WebP image")
+        return raw, img, mime
+    except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
+        raise HTTPException(422, "Upload a valid JPEG, PNG, or WebP image") from exc
+
+def _png_bytes(img):
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+def _alpha_channel(img):
+    if "A" in img.getbands() or "transparency" in img.info:
+        return img.convert("RGBA").getchannel("A")
+    return None
+
+def _matting_input(raw, img, mime):
+    if img.width * img.height <= MAX_MATTING_INPUT_PIXELS:
+        return raw, mime, img.size
+    factor = (MAX_MATTING_INPUT_PIXELS / (img.width * img.height)) ** 0.5
+    size = tuple(max(1, int(n * factor)) for n in img.size)
+    return _png_bytes(img.convert("RGBA").resize(size, Image.Resampling.LANCZOS)), "image/png", size
+
+def _read_provider_png(raw, size):
+    try:
+        img = Image.open(io.BytesIO(raw))
+        if img.format != "PNG" or img.size != size:
+            raise ValueError("provider output format or geometry did not match")
+        img.load()
+        return img
+    except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
+        raise HTTPException(502, "AI provider returned an invalid PNG or unexpected image size") from exc
+
+def _validate_upscale(raw, original, size):
+    result = _read_provider_png(raw, size)
+    original_alpha = _alpha_channel(original)
+    result_alpha = _alpha_channel(result)
+    if original_alpha is not None and original_alpha.getextrema()[0] < 255:
+        if result_alpha is None or result_alpha.getextrema()[0] == 255:
+            result = result.convert("RGBA")
+            result.putalpha(original_alpha.resize(size, Image.Resampling.LANCZOS))
+            return _png_bytes(result)
+    return raw
+
+def _restore_matte(raw, original, submitted_size):
+    result = _read_provider_png(raw, submitted_size)
+    matte = _alpha_channel(result)
+    if matte is None:
+        raise HTTPException(502, "Background removal returned a PNG without an alpha channel")
+    if matte.size != original.size:
+        matte = matte.resize(original.size, Image.Resampling.LANCZOS)
+    # Apply the returned mask to the original RGB rather than returning the
+    # smaller matte input as the final file. Do not restore preexisting holes.
+    original_rgba = original.convert("RGBA")
+    matte = ImageChops.darker(matte, original_rgba.getchannel("A"))
+    original_rgba.putalpha(matte)
+    return _png_bytes(original_rgba)
 
 def _apply_full_processing(img: "Image.Image", settings: dict) -> "Image.Image":
     """Server-side equivalent of the client-side processImage() pipeline
     (crop, resize, bleed, brightness/contrast/saturation, sharpen,
     watermark). Runs after upscale/background-removal, which are handled
-    separately via Replicate. Encoding/DPI/maxKB happen in the caller."""
+    separately via Runware. Encoding/DPI/maxKB happen in the caller."""
     from PIL import ImageEnhance, ImageFilter, ImageDraw, ImageFont, ImageOps
 
     s = settings
@@ -545,7 +584,7 @@ async def refresh_token(request: Request, response: Response):
         return {"ok": True}
     except Exception: raise HTTPException(401, "Invalid refresh token")
 
-# ── True AI Upscaling via Replicate Real-ESRGAN ──────────────────────────────
+# ── True AI Upscaling via Runware Real-ESRGAN ──────────────────────────────
 @api.post("/upscale")
 async def upscale_image(payload: UpscaleIn, user: dict = Depends(get_user), count_usage: bool = True):
     """
@@ -565,13 +604,14 @@ async def upscale_image(payload: UpscaleIn, user: dict = Depends(get_user), coun
     if not RUNWARE_API_KEY:
         raise HTTPException(500, "Runware API key not configured")
 
-    # Real-ESRGAN (runware:504@1) genuinely supports 4x — unlike the
-    # Stable Diffusion Latent Upscaler default, which only supports 2x.
-    scale = min(max(payload.scale, 2), 4)
-    import base64 as _b64mod
-    image_bytes = _b64mod.b64decode(payload.image_base64)
-    image_bytes = _downscale_if_needed(image_bytes, payload.mime)
-    data_uri = f"data:{payload.mime};base64,{_b64mod.b64encode(image_bytes).decode()}"
+    scale = payload.scale
+    if scale not in (2, 4):
+        raise HTTPException(422, "AI upscaling supports 2× or 4×")
+    image_bytes, original, mime = _read_ai_input(payload.image_base64)
+    expected_size = (original.width * scale, original.height * scale)
+    if expected_size[0] * expected_size[1] > MAX_AI_OUTPUT_PIXELS:
+        raise HTTPException(422, "This image is too large for the selected AI magnification")
+    data_uri = f"data:{mime};base64,{base64.b64encode(image_bytes).decode()}"
 
     task = {
         "taskType": "upscale",
@@ -579,6 +619,7 @@ async def upscale_image(payload: UpscaleIn, user: dict = Depends(get_user), coun
         "model": RUNWARE_UPSCALE_MODEL,
         "upscaleFactor": scale,
         "outputType": "URL",
+        "outputFormat": "PNG",
         "inputs": {"image": data_uri},
     }
     async with httpx.AsyncClient(timeout=120) as c:
@@ -601,10 +642,10 @@ async def upscale_image(payload: UpscaleIn, user: dict = Depends(get_user), coun
         if not img_res.is_success:
             raise HTTPException(500, "Upscaling failed — could not fetch result image")
 
-        b64 = _b64mod.b64encode(img_res.content).decode()
+        b64 = base64.b64encode(_validate_upscale(img_res.content, original, expected_size)).decode()
         if count_usage:
             await db.users.update_one({"id": user["id"]}, {"$inc": {"images_used": 1}})
-        return {"base64": b64, "mime": "image/png", "scale": scale, "status": "success"}
+        return {"base64": b64, "mime": "image/png", "scale": scale, "width": expected_size[0], "height": expected_size[1], "status": "success"}
 
 # ── Background Removal via Runware ──────────────────────────────────────────
 @api.post("/remove-background")
@@ -623,10 +664,9 @@ async def remove_background_endpoint(payload: RemoveBgIn, user: dict = Depends(g
     if not RUNWARE_API_KEY:
         raise HTTPException(500, "Runware API key not configured")
 
-    import base64 as _b64mod
-    image_bytes = _b64mod.b64decode(payload.image_base64)
-    image_bytes = _downscale_if_needed(image_bytes, payload.mime)
-    data_uri = f"data:{payload.mime};base64,{_b64mod.b64encode(image_bytes).decode()}"
+    raw, original, mime = _read_ai_input(payload.image_base64)
+    image_bytes, mime, submitted_size = _matting_input(raw, original, mime)
+    data_uri = f"data:{mime};base64,{base64.b64encode(image_bytes).decode()}"
 
     task = {
         "taskType": "removeBackground",
@@ -656,7 +696,7 @@ async def remove_background_endpoint(payload: RemoveBgIn, user: dict = Depends(g
         if not img_res.is_success:
             raise HTTPException(500, "Background removal failed — could not fetch result image")
 
-        b64 = _b64mod.b64encode(img_res.content).decode()
+        b64 = base64.b64encode(_restore_matte(img_res.content, original, submitted_size)).decode()
         if tier != "owner":
             await db.users.update_one({"id": user["id"]}, {"$inc": {"images_used": 1}})
         return {"base64": b64, "mime": "image/png", "status": "success"}
@@ -713,23 +753,16 @@ async def _process_one_batch_image(batch_id, idx, total, img: JobImageIn, settin
         if img.crop:
             pre_upscale_w, pre_upscale_h = Image.open(io.BytesIO(base64.b64decode(image_b64))).size
 
+        if img.upscale:
+            # Upscale first and matte last so the background mask survives.
+            await set_step("AI upscaling")
+            up_result = await upscale_image(UpscaleIn(image_base64=image_b64, mime=mime, scale=settings.get("upscaleFactor", 4)), user)
+            image_b64, mime = up_result["base64"], up_result["mime"]
+
         if img.removeBg:
             await set_step("removing background")
             bg_result = await remove_background_endpoint(RemoveBgIn(image_base64=image_b64, mime=mime), user)
             image_b64, mime = bg_result["base64"], bg_result["mime"]
-
-        if img.upscale:
-            # Reverted to a single pass for now — the multi-pass chaining
-            # was producing images large enough to crash the browser (no
-            # cloud storage exists yet to hand back a link instead of a
-            # giant embedded blob), and every failed/crashed pass was still
-            # a real paid Runware call with nothing usable to show for it.
-            # Real DPI-target guarantees need proper storage built first —
-            # see continuity notes. This is back to exactly how it worked
-            # earlier tonight: one genuine Real-ESRGAN pass, safe and cheap.
-            await set_step("AI upscaling")
-            up_result = await upscale_image(UpscaleIn(image_base64=image_b64, mime=mime, scale=4), user)
-            image_b64, mime = up_result["base64"], up_result["mime"]
 
         await set_step("processing (crop/resize/enhance)")
         raw = base64.b64decode(image_b64)
@@ -748,7 +781,7 @@ async def _process_one_batch_image(batch_id, idx, total, img: JobImageIn, settin
                     "height": img.crop["height"] * factor_y,
                 }
 
-        merged = {**settings, "crop": scaled_crop, "upscale": settings.get("upscale", False)}
+        merged = {**settings, "crop": scaled_crop, "upscale": False}
         if img.removeBg:
             # JPEG has no alpha channel — a removed background would be
             # flattened straight back to opaque, silently undoing the whole
