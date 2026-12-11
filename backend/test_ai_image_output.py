@@ -25,7 +25,7 @@ class Result:
         self.content = content
 
     def json(self):
-        return {"data": [{"imageURL": "https://im.runware.ai/mock.png"}]}
+        return {"data": [{"imageURL": "https://im.runware.ai/mock.png", "cost": 0.001}]}
 
 
 class MockRunware:
@@ -61,6 +61,14 @@ class AIImageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((result["width"], result["height"], result["scale"]), (40, 24, 4))
             self.assertEqual(mock.task["outputFormat"], "PNG")
             self.assertEqual(mock.task["upscaleFactor"], 4)
+            self.assertTrue(mock.task["includeCost"])
+            self.assertEqual(result["model"], mock.task["model"])
+            self.assertEqual(result["provider_cost_usd"], 0.001)
+            payload.scale = 2
+            mock.output = png((20, 12), (10, 20, 30))
+            half = await server.upscale_image(payload, self.owner, count_usage=False)
+            self.assertEqual((half["width"], half["height"], half["scale"]), (20, 12, 2))
+            self.assertEqual(mock.task["upscaleFactor"], 2)
             self.assertEqual(mock.task["inputs"]["image"], "data:image/png;base64," + payload.image_base64)
             img = Image.open(io.BytesIO(base64.b64decode(result["base64"])))
             self.assertEqual(img.getpixel((0, 0)), (10, 20, 30, 80))
