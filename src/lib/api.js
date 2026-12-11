@@ -1,9 +1,12 @@
 import axios from "axios";
 
+// Use the same-site API in production so browsers can retain auth cookies.
+const apiOrigin = window.location.hostname === "opt.raven-sharp.com"
+  ? "https://image.raven-sharp.com"
+  : process.env.REACT_APP_API_URL;
+
 const api = axios.create({
-  baseURL: process.env.REACT_APP_API_URL
-    ? `${process.env.REACT_APP_API_URL}/api`
-    : "/api",
+  baseURL: apiOrigin ? `${apiOrigin}/api` : "/api",
   withCredentials: true,
   headers: { "Content-Type": "application/json" },
 });

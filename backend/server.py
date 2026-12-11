@@ -62,7 +62,7 @@ for _w in _startup_warnings:
     log.warning("STARTUP: %s", _w)
 
 RUNWARE_API_KEY = os.environ.get("RUNWARE_API_KEY", "")
-RUNWARE_UPSCALE_MODEL = os.environ.get("RUNWARE_UPSCALE_MODEL", "runware:504@1")  # Real-ESRGAN — matches the UI label, supports true 4x
+RUNWARE_UPSCALE_MODEL = os.environ.get("RUNWARE_UPSCALE_MODEL", "runware:504@1")  # Real-ESRGAN, supports 2x and 4x outputs
 RUNWARE_BGREMOVE_MODEL = os.environ.get("RUNWARE_BGREMOVE_MODEL", "runware:112@9")  # BiRefNet Matting
 STRIPE_KEY    = os.environ.get("STRIPE_API_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
@@ -620,6 +620,7 @@ async def upscale_image(payload: UpscaleIn, user: dict = Depends(get_user), coun
         "upscaleFactor": scale,
         "outputType": "URL",
         "outputFormat": "PNG",
+        "includeCost": True,
         "inputs": {"image": data_uri},
     }
     async with httpx.AsyncClient(timeout=120) as c:
@@ -645,7 +646,16 @@ async def upscale_image(payload: UpscaleIn, user: dict = Depends(get_user), coun
         b64 = base64.b64encode(_validate_upscale(img_res.content, original, expected_size)).decode()
         if count_usage:
             await db.users.update_one({"id": user["id"]}, {"$inc": {"images_used": 1}})
-        return {"base64": b64, "mime": "image/png", "scale": scale, "width": expected_size[0], "height": expected_size[1], "status": "success"}
+        return {
+            "base64": b64,
+            "mime": "image/png",
+            "scale": scale,
+            "width": expected_size[0],
+            "height": expected_size[1],
+            "status": "success",
+            "model": RUNWARE_UPSCALE_MODEL,
+            "provider_cost_usd": results[0].get("cost"),
+        }
 
 # ── Background Removal via Runware ──────────────────────────────────────────
 @api.post("/remove-background")

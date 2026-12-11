@@ -59,7 +59,7 @@ export const CROP_RATIOS = [
 export const DEFAULT_SETTINGS = {
   format: "jpeg", quality: 90, dpi: 300, compression: "balanced", maxKB: 0,
   width: 0, height: 0, preset: 0, lockAspect: true, upscale: false, upscaleFactor: 4, bleed: false,
-  sharpen: 2, brightness: 0, contrast: 0, saturation: 0, auto: false,
+  sharpen: 0, brightness: 0, contrast: 0, saturation: 0, auto: false,
   removeBg: false, stripExif: false, watermarkText: "", watermarkPosition: "bottom-right",
   watermarkOpacity: 0.6, watermarkSize: 24, crop: null, outputPreset: "none",
 };
@@ -96,7 +96,7 @@ export async function processImage(fileOrObject, settings, onProgress) {
   const img=await loadImage(objURL);if(workingFile instanceof File)URL.revokeObjectURL(objURL);
   let s={...settings};if(s.outputPreset&&s.outputPreset!=="none"){const preset=OUTPUT_PRESETS.find(p=>p.id===s.outputPreset);if(preset)s={...s,...preset.settings};}
   if(settings.removeBg)s.format="png";
-  if(s.auto){s.sharpen=Math.max(s.sharpen,3);s.contrast=6;s.saturation=4;s.dpi=Math.max(s.dpi,300);}
+  if(s.auto){s.contrast=6;s.saturation=4;s.dpi=Math.max(s.dpi,300);}
   let sourceImg=img;if(s.crop){const{x,y,width:cw,height:ch}=s.crop,c=document.createElement("canvas");c.width=cw;c.height=ch;c.getContext("2d").drawImage(img,x,y,cw,ch,0,0,cw,ch);sourceImg=await loadImage(c.toDataURL("image/png"));}
   let outW=s.width||sourceImg.naturalWidth,outH=s.height||sourceImg.naturalHeight;if(s.lockAspect&&s.width&&!s.height)outH=Math.round(s.width*sourceImg.naturalHeight/sourceImg.naturalWidth);if(s.lockAspect&&s.height&&!s.width)outW=Math.round(s.height*sourceImg.naturalWidth/sourceImg.naturalHeight);if(!s.upscale){outW=Math.min(outW,sourceImg.naturalWidth);outH=Math.min(outH,sourceImg.naturalHeight);}
   const bleedPx=s.bleed?Math.round((3/25.4)*s.dpi):0,cw=outW+bleedPx*2,ch=outH+bleedPx*2;onProgress?.("Rendering…");const canvas=document.createElement("canvas");canvas.width=cw;canvas.height=ch;const ctx=canvas.getContext("2d");ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";if(s.format==="jpeg"){ctx.fillStyle="#fff";ctx.fillRect(0,0,cw,ch);}ctx.drawImage(sourceImg,bleedPx,bleedPx,outW,outH);applyPixelAdjustments(ctx,cw,ch,s.brightness,s.contrast,s.saturation);if(s.sharpen>0)applySharpening(ctx,cw,ch,s.sharpen);if(s.watermarkText)applyWatermark(ctx,cw,ch,s.watermarkText,s.watermarkPosition,s.watermarkOpacity,s.watermarkSize);
